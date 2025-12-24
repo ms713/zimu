@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>图片字幕生成器</title>
+    <style>
+      :root {
+        color-scheme: light;
+      }
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "PingFang SC",
+          "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        background: #ffffff;
+        color: #111827;
+      }
+      .container {
+        max-width: 980px;
+        margin: 0 auto;
+        padding: 28px 18px 40px;
+      }
+      h1 {
+        margin: 0 0 18px;
+        font-size: 28px;
+        font-weight: 700;
+        letter-spacing: 0.2px;
+      }
+      .controls {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 14px 18px;
+      }
+      label {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 14px;
+      }
+      input[type="number"] {
+        width: 90px;
+        padding: 6px 8px;
+        border: 1px solid #d1d5db;
+        border-radius: 4px;
+        font-size: 14px;
+      }
+      input[type="color"] {
+        width: 44px;
+        height: 28px;
+        padding: 0;
+        border: 1px solid #d1d5db;
+        border-radius: 4px;
+        background: transparent;
+      }
+      .file {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .filename {
+        max-width: 520px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 13px;
+        color: #374151;
+      }
+      textarea {
+        width: 100%;
+        min-height: 140px;
+        padding: 10px 12px;
+        border: 1px solid #d1d5db;
+        border-radius: 4px;
+        resize: vertical;
+        font-size: 14px;
+        line-height: 1.5;
+        box-sizing: border-box;
+      }
+      .actions {
+        display: flex;
+        gap: 12px;
+        margin: 10px 0 6px;
+      }
+      button {
+        appearance: none;
+        border: 0;
+        border-radius: 4px;
+        padding: 10px 16px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button.primary {
+        background: #4caf50;
+        color: #ffffff;
+      }
+      button.secondary {
+        background: #4caf50;
+        color: #ffffff;
+        opacity: 0.9;
+      }
+      button:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
+      }
+      .preview {
+        margin-top: 14px;
+        border-top: 1px solid #e5e7eb;
+        padding-top: 14px;
+      }
+      .preview img {
+        display: block;
+        max-width: 100%;
+        height: auto;
+      }
+      .canvas {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>图片字幕生成器</h1>
+
+      <div class="controls">
+        <div class="row">
+          <div class="file">
+            <input id="fileInput" type="file" accept="image/*" />
+            <span id="fileName" class="filename"></span>
+          </div>
+        </div>
+
+        <div class="row">
+          <label>
+            字幕高度(px):
+            <input id="subtitleHeight" type="number" min="1" step="1" value="40" />
+          </label>
+          <label>
+            字体大小(px):
+            <input id="fontSize" type="number" min="1" step="1" value="20" />
+          </label>
+          <label>
+            字体颜色:
+            <input id="fontColor" type="color" value="#ffffff" />
+          </label>
+          <label>
+            轮廓颜色:
+            <input id="outlineColor" type="color" value="#000000" />
+          </label>
+        </div>
+
+        <div class="row">
+          <textarea id="subtitleText" placeholder="每行一条字幕"></textarea>
+        </div>
+
+        <div class="actions">
+          <button id="generateBtn" class="primary">生成字幕图片</button>
+          <button id="saveBtn" class="secondary" disabled>保存图片</button>
+        </div>
+      </div>
+
+      <div class="preview">
+        <img id="previewImg" alt="" />
+        <canvas id="canvas" class="canvas"></canvas>
+      </div>
+    </div>
+
+    <script>
+      const fileInput = document.getElementById("fileInput");
+      const fileNameEl = document.getElementById("fileName");
+      const subtitleHeightEl = document.getElementById("subtitleHeight");
+      const fontSizeEl = document.getElementById("fontSize");
+      const fontColorEl = document.getElementById("fontColor");
+      const outlineColorEl = document.getElementById("outlineColor");
+      const subtitleTextEl = document.getElementById("subtitleText");
+      const generateBtn = document.getElementById("generateBtn");
+      const saveBtn = document.getElementById("saveBtn");
+      const previewImg = document.getElementById("previewImg");
+      const canvas = document.getElementById("canvas");
+
+      let loadedImage = null;
+      let loadedFile = null;
+      let lastGeneratedDataUrl = "";
+
+      function parsePositiveInt(value) {
+        const n = Number.parseInt(String(value), 10);
+        if (!Number.isFinite(n) || n <= 0) return null;
+        return n;
+      }
+
+      function getSubtitleLines(text) {
+        return String(text)
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line.length > 0);
+      }
+
+      function alertError(message) {
+        window.alert(message);
+      }
+
+      function loadSelectedImage(file) {
+        return new Promise((resolve, reject) => {
+          const url = URL.createObjectURL(file);
+          const img = new Image();
+          img.onload = () => {
+            URL.revokeObjectURL(url);
+            resolve(img);
+          };
+          img.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error("image_load_failed"));
+          };
+          img.src = url;
+        });
+      }
+
+      function drawSubtitleImage(options) {
+        const {
+          image,
+          lines,
+          subtitleHeight,
+          fontSize,
+          fontColor,
+          outlineColor,
+        } = options;
+
+        const width = image.naturalWidth || image.width;
+        const height = image.naturalHeight || image.height;
+
+        const probeCanvas = document.createElement("canvas");
+        probeCanvas.width = 1;
+        probeCanvas.height = 1;
+        const probeCtx = probeCanvas.getContext("2d");
+        if (!probeCtx) {
+          throw new Error("canvas_context_failed");
+        }
+        probeCtx.font = `${fontSize}px sans-serif`;
+        const probeMetrics = probeCtx.measureText("Hg");
+        const ascent =
+          typeof probeMetrics.actualBoundingBoxAscent === "number"
+            ? probeMetrics.actualBoundingBoxAscent
+            : fontSize * 0.8;
+        const descent =
+          typeof probeMetrics.actualBoundingBoxDescent === "number"
+            ? probeMetrics.actualBoundingBoxDescent
+            : fontSize * 0.2;
+        const paddingY = Math.round(fontSize * 0.55);
+        const autoBandHeight = Math.ceil(ascent + descent + paddingY * 2);
+
+        let bandHeight = Math.max(subtitleHeight, autoBandHeight);
+        bandHeight = Math.min(bandHeight, height);
+
+        const outWidth = width;
+        const outHeight = height + Math.max(0, lines.length - 1) * bandHeight;
+
+        canvas.width = outWidth;
+        canvas.height = outHeight;
+
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          throw new Error("canvas_context_failed");
+        }
+
+        const srcCanvas = document.createElement("canvas");
+        srcCanvas.width = width;
+        srcCanvas.height = height;
+        const srcCtx = srcCanvas.getContext("2d");
+        if (!srcCtx) {
+          throw new Error("canvas_context_failed");
+        }
+        srcCtx.drawImage(image, 0, 0, width, height);
+
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = `${fontSize}px sans-serif`;
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+        ctx.miterLimit = 2;
+        ctx.lineWidth = Math.max(2, Math.round(fontSize / 10));
+        ctx.clearRect(0, 0, outWidth, outHeight);
+
+        ctx.drawImage(srcCanvas, 0, 0);
+
+        const sliceY = height - bandHeight;
+
+        function drawBandMaskAndText(destY, text) {
+          const gradient = ctx.createLinearGradient(0, destY, 0, destY + bandHeight);
+          gradient.addColorStop(0, "rgba(0, 0, 0, 0.18)");
+          gradient.addColorStop(0.5, "rgba(0, 0, 0, 0.42)");
+          gradient.addColorStop(1, "rgba(0, 0, 0, 0.18)");
+
+          ctx.fillStyle = gradient;
+          ctx.fillRect(0, destY, outWidth, bandHeight);
+
+          ctx.fillStyle = "rgba(255, 255, 255, 0.28)";
+          ctx.fillRect(0, destY, outWidth, 1);
+
+          const x = outWidth / 2;
+          const y = destY + bandHeight / 2;
+          ctx.strokeStyle = outlineColor;
+          ctx.fillStyle = fontColor;
+          ctx.strokeText(text, x, y);
+          ctx.fillText(text, x, y);
+        }
+
+        drawBandMaskAndText(sliceY, lines[0]);
+
+        for (let i = 1; i < lines.length; i++) {
+          const destY = height + (i - 1) * bandHeight;
+          ctx.drawImage(srcCanvas, 0, sliceY, width, bandHeight, 0, destY, width, bandHeight);
+          drawBandMaskAndText(destY, lines[i]);
+        }
+
+        ctx.restore();
+      }
+
+      fileInput.addEventListener("change", async (e) => {
+        const file = e.target.files && e.target.files[0];
+        loadedImage = null;
+        loadedFile = null;
+        lastGeneratedDataUrl = "";
+        previewImg.removeAttribute("src");
+        previewImg.alt = "";
+        saveBtn.disabled = true;
+
+        if (!file) {
+          fileNameEl.textContent = "";
+          return;
+        }
+
+        fileNameEl.textContent = file.name;
+        loadedFile = file;
+
+        try {
+          loadedImage = await loadSelectedImage(file);
+        } catch {
+          loadedImage = null;
+          loadedFile = null;
+          alertError("图片加载失败，请更换文件重试");
+        }
+      });
+
+      generateBtn.addEventListener("click", () => {
+        if (!loadedImage || !loadedFile) {
+          alertError("请先选择一张图片文件");
+          return;
+        }
+
+        const subtitleHeight = parsePositiveInt(subtitleHeightEl.value);
+        if (!subtitleHeight) {
+          alertError("字幕高度必须为大于 0 的整数");
+          return;
+        }
+
+        const fontSize = parsePositiveInt(fontSizeEl.value);
+        if (!fontSize) {
+          alertError("字体大小必须为大于 0 的整数");
+          return;
+        }
+
+        const lines = getSubtitleLines(subtitleTextEl.value);
+        if (lines.length === 0) {
+          alertError("请输入至少一行字幕内容");
+          return;
+        }
+
+        try {
+          drawSubtitleImage({
+            image: loadedImage,
+            lines,
+            subtitleHeight,
+            fontSize,
+            fontColor: fontColorEl.value,
+            outlineColor: outlineColorEl.value,
+          });
+        } catch {
+          alertError("生成失败，请重试");
+          return;
+        }
+
+        lastGeneratedDataUrl = canvas.toDataURL("image/png");
+        previewImg.src = lastGeneratedDataUrl;
+        previewImg.alt = "生成的字幕图片";
+        saveBtn.disabled = false;
+      });
+
+      saveBtn.addEventListener("click", () => {
+        if (!lastGeneratedDataUrl) {
+          alertError("请先生成字幕图片");
+          return;
+        }
+
+        const baseName = loadedFile && loadedFile.name ? loadedFile.name.replace(/\.[^.]+$/, "") : "";
+        const fileName = baseName ? `${baseName}_字幕.png` : "subtitle_image.png";
+
+        const a = document.createElement("a");
+        a.href = lastGeneratedDataUrl;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      });
+    </script>
+  </body>
+</html>
